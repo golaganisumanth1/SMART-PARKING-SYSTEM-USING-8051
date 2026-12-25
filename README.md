@@ -1,4 +1,4 @@
-# Dual-Entrance Smart Parking System 🚗
+# Dual-Entrance Smart Parking System 
 
 An embedded smart parking system built using **8051 and ESP32**, featuring 9-slot parking management, dual-entrance recommendations and a real-time Wi-Fi dashboard.
 
