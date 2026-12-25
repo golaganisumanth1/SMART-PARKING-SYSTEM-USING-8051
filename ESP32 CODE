@@ -1,0 +1,392 @@
+
+#include <WiFi.h>
+#include <WebServer.h>
+
+const char* ssid = "SmartParking";
+const char* password = "parking123";
+
+WebServer server(80);
+
+#define RX_PIN 16
+
+int slots[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+int entrance1 = 0;
+int entrance2 = 0;
+
+bool dataReceived = false;
+
+char rxBuffer[12];
+int rxIndex = 0;
+
+void receiveParkingData() {
+
+  while (Serial2.available()) {
+
+    char c = Serial2.read();
+
+    if (c == '\r') {
+      continue;
+    }
+
+    if (c == '\n') {
+
+      if (rxIndex == 11) {
+
+        bool valid = true;
+
+        for (int i = 0; i < 11; i++) {
+          if (rxBuffer[i] < '0' || rxBuffer[i] > '9') {
+            valid = false;
+            break;
+          }
+        }
+
+        if (valid) {
+
+          for (int i = 0; i < 9; i++) {
+            slots[i] = rxBuffer[i] - '0';
+          }
+
+          entrance1 = rxBuffer[9] - '0';
+          entrance2 = rxBuffer[10] - '0';
+
+          dataReceived = true;
+
+          Serial.println("Parking data received");
+
+          for (int i = 0; i < 9; i++) {
+            Serial.print("Slot ");
+            Serial.print(i + 1);
+            Serial.print(": ");
+            Serial.println(slots[i] ? "Occupied" : "Free");
+          }
+
+          Serial.print("Entrance 1: ");
+          Serial.println(entrance1);
+
+          Serial.print("Entrance 2: ");
+          Serial.println(entrance2);
+        }
+      }
+
+      rxIndex = 0;
+    }
+
+    else if (rxIndex < 11) {
+      rxBuffer[rxIndex++] = c;
+    }
+
+    else {
+      rxIndex = 0;
+    }
+  }
+}
+
+void handleData() {
+
+  String json = "{";
+
+  json += "\"slots\":[";
+  for (int i = 0; i < 9; i++) {
+    json += String(slots[i]);
+    if (i < 8) json += ",";
+  }
+
+  json += "],";
+
+  json += "\"entrance1\":";
+  json += String(entrance1);
+  json += ",";
+
+  json += "\"entrance2\":";
+  json += String(entrance2);
+  json += ",";
+
+  json += "\"received\":";
+  json += dataReceived ? "true" : "false";
+
+  json += "}";
+
+  server.send(200, "application/json", json);
+}
+
+void handleRoot() {
+
+  String html = R"rawliteral(
+<!DOCTYPE html>
+<html>
+<head>
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Smart Parking System</title>
+
+<style>
+
+body {
+  font-family: Arial, sans-serif;
+  background: #101827;
+  color: white;
+  text-align: center;
+  margin: 0;
+  padding: 20px;
+}
+
+h1 {
+  color: #38bdf8;
+}
+
+.subtitle {
+  color: #cbd5e1;
+  margin-bottom: 25px;
+}
+
+.recommendations {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 15px;
+  margin-bottom: 30px;
+}
+
+.entrance {
+  background: #1e293b;
+  padding: 20px;
+  border-radius: 12px;
+  width: 140px;
+}
+
+.entrance h2 {
+  font-size: 17px;
+  color: #38bdf8;
+}
+
+.recommendation {
+  font-size: 23px;
+  font-weight: bold;
+  margin-top: 12px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(75px, 120px));
+  justify-content: center;
+  gap: 12px;
+  margin: 20px auto;
+}
+
+.slot {
+  padding: 20px 5px;
+  border-radius: 10px;
+  font-weight: bold;
+}
+
+.free {
+  background: #15803d;
+}
+
+.occupied {
+  background: #b91c1c;
+}
+
+.slot-number {
+  font-size: 23px;
+}
+
+.status {
+  font-size: 14px;
+  margin-top: 8px;
+}
+
+.info {
+  margin-top: 20px;
+  color: #cbd5e1;
+}
+
+.legend {
+  margin-top: 20px;
+  font-size: 14px;
+}
+
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1>SMART PARKING</h1>
+
+<div class="subtitle">
+  Real-Time Parking Monitoring System
+</div>
+
+<div class="recommendations">
+
+  <div class="entrance">
+    <h2>ENTRANCE 1</h2>
+    <div class="recommendation" id="e1">
+      Waiting...
+    </div>
+  </div>
+
+  <div class="entrance">
+    <h2>ENTRANCE 2</h2>
+    <div class="recommendation" id="e2">
+      Waiting...
+    </div>
+  </div>
+
+</div>
+
+<h2>Parking Slot Status</h2>
+
+<div class="grid" id="parkingGrid">
+
+  <div class="slot free">Slot 1</div>
+  <div class="slot free">Slot 2</div>
+  <div class="slot free">Slot 3</div>
+
+  <div class="slot free">Slot 4</div>
+  <div class="slot free">Slot 5</div>
+  <div class="slot free">Slot 6</div>
+
+  <div class="slot free">Slot 7</div>
+  <div class="slot free">Slot 8</div>
+  <div class="slot free">Slot 9</div>
+
+</div>
+
+<div class="info" id="count">
+  Available Slots: 9 / 9
+</div>
+
+<div class="legend">
+  <span class="dot" style="background:#15803d"></span> Free
+  &nbsp;&nbsp;
+  <span class="dot" style="background:#b91c1c"></span> Occupied
+</div>
+
+<div class="info" id="connection">
+  Waiting for 8051 data...
+</div>
+
+<script>
+
+function recommendationText(slot) {
+
+  if (slot === 0) {
+    return "FULL";
+  }
+
+  return "Slot " + slot;
+}
+
+async function updateParking() {
+
+  try {
+
+    const response = await fetch('/data');
+    const data = await response.json();
+
+    const grid = document.getElementById("parkingGrid");
+
+    grid.innerHTML = "";
+
+    let available = 0;
+
+    for (let i = 0; i < 9; i++) {
+
+      const occupied = data.slots[i] === 1;
+
+      const div = document.createElement("div");
+
+      div.className = occupied ? "slot occupied" : "slot free";
+
+      div.innerHTML =
+        '<div class="slot-number">Slot ' + (i + 1) + '</div>' +
+        '<div class="status">' +
+        (occupied ? 'OCCUPIED' : 'FREE') +
+        '</div>';
+
+      grid.appendChild(div);
+
+      if (!occupied) {
+        available++;
+      }
+    }
+
+    document.getElementById("e1").innerText =
+      recommendationText(data.entrance1);
+
+    document.getElementById("e2").innerText =
+      recommendationText(data.entrance2);
+
+    document.getElementById("count").innerText =
+      "Available Slots: " + available + " / 9";
+
+    document.getElementById("connection").innerText =
+      data.received
+      ? "8051 Connected - Live Updates"
+      : "Waiting for 8051 data...";
+
+  }
+
+  catch(error) {
+
+    document.getElementById("connection").innerText =
+      "Connection Error";
+
+  }
+}
+
+setInterval(updateParking, 1000);
+
+updateParking();
+
+</script>
+
+</body>
+</html>
+)rawliteral";
+
+  server.send(200, "text/html", html);
+}
+
+void setup() {
+
+  Serial.begin(115200);
+
+  Serial2.begin(20833, SERIAL_8N1, RX_PIN, -1);
+
+  WiFi.softAP(ssid, password);
+
+  Serial.println();
+  Serial.println("Smart Parking System Started");
+
+  Serial.print("Wi-Fi IP: ");
+  Serial.println(WiFi.softAPIP());
+
+  server.on("/", handleRoot);
+  server.on("/data", handleData);
+
+  server.begin();
+
+  Serial.println("Web server started");
+}
+
+void loop() {
+
+  receiveParkingData();
+
+  server.handleClient();
+
+}
